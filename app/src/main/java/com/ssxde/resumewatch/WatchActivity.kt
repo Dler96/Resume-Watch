@@ -74,6 +74,8 @@ class WatchActivity : Activity() {
     private var episodes: List<Triple<Int, String, String>> = emptyList() // (n, text, href)
     private val handler = Handler(Looper.getMainLooper())
     private var focusTries = 0
+    private var stateActive = -1          // episode the site highlights as playing
+    private var pendingResume = false     // reopen at the saved episode on click-only sites
     private var lastAdsShown = -1
 
     // ------------------------------------------------------------------ lifecycle
@@ -141,8 +143,10 @@ class WatchActivity : Activity() {
         updateHeader()
 
         val start = intent.getStringExtra(EXTRA_URL) ?: show.lastUrl
+        pendingResume = intent.getStringExtra(EXTRA_URL) == null && show.episode >= 0
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) web.loadUrl(start)
         handler.post(adsTicker)
+        handler.postDelayed(stateTicker, 4000)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -224,6 +228,7 @@ class WatchActivity : Activity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 episodes = emptyList()
+                stateActive = -1
                 focusTries = 0
             }
 
@@ -233,7 +238,8 @@ class WatchActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 remember(url, view.title)
-                scanEpisodes()
+                scanEpisodes { resumeIfNeeded() }
+                handler.postDelayed({ scanEpisodes { resumeIfNeeded() } }, 2500) // late-loading lists
                 applyFocus()
                 if (show.posUrl == url && show.posSec > 5) view.evaluateJavascript(Scripts.setPos(show.posSec), null)
             }
@@ -260,7 +266,8 @@ class WatchActivity : Activity() {
                 customCb = callback
                 root.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
                 column.visibility = View.GONE
-                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                requestedOrientation = if (show.landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 immersive(true)
             }
 
@@ -297,7 +304,9 @@ class WatchActivity : Activity() {
         show.lastUrl = url
         if (t.isNotEmpty()) show.lastTitle = t
         if (show.name.isBlank() && t.isNotEmpty()) show.name = Store.guessName(t, url)
-        val ep = episodes.firstOrNull { sameUrl(it.third, url) }?.first ?: Store.episodeOf(url, t)
+        val ep = if (stateActive >= 0) stateActive
+            else episodes.firstOrNull { it.third.isNotEmpty() && sameUrl(it.third, url) }?.first ?: Store.episodeOf(url, t)
+        if (ep >= 0 && stateActive >= 0) show.lastUrl = Store.withEpisode(url, ep) ?: url
         if (ep >= 0) {
             show.episode = ep
             show.watched.add(ep)
@@ -364,23 +373,29 @@ class WatchActivity : Activity() {
     }
 
     private fun scanEpisodes(then: (() -> Unit)? = null) {
-        web.evaluateJavascript(Scripts.EPISODES) { r ->
+        web.evaluateJavascript(Scripts.STATE) { r ->
             try {
-                val raw = JSONTokener(r).nextValue()
-                val arr = JSONArray(raw as String)
+                val o = org.json.JSONObject(JSONTokener(r).nextValue() as String)
+                val arr = o.getJSONArray("e")
                 val list = ArrayList<Triple<Int, String, String>>()
                 for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    list.add(Triple(o.getInt("n"), o.optString("t"), o.getString("h")))
+                    val e = arr.getJSONObject(i)
+                    list.add(Triple(e.getInt("n"), "", e.optString("h")))
                 }
                 episodes = list
-                val cur = web.url
-                if (show.episode < 0 && cur != null) {
-                    list.firstOrNull { sameUrl(it.third, cur) }?.let {
-                        show.episode = it.first
-                        show.watched.add(it.first)
-                        Store.save(this)
-                        updateHeader()
+                val a = o.optInt("a", -1)
+                if (a >= 0 && a != stateActive) {
+                    stateActive = a
+                    if (!pendingResume) remember(web.url, web.title)
+                } else if (a < 0 && stateActive < 0) {
+                    val cur = web.url
+                    if (show.episode < 0 && cur != null) {
+                        list.firstOrNull { it.third.isNotEmpty() && sameUrl(it.third, cur) }?.let {
+                            show.episode = it.first
+                            show.watched.add(it.first)
+                            Store.save(this)
+                            updateHeader()
+                        }
                     }
                 }
             } catch (_: Exception) { }
@@ -388,24 +403,56 @@ class WatchActivity : Activity() {
         }
     }
 
+    /** Keeps watching which episode the site is on (sites that switch episodes without a new link). */
+    private val stateTicker = object : Runnable {
+        override fun run() {
+            if (customView == null) scanEpisodes()
+            handler.postDelayed(this, 4000)
+        }
+    }
+
+    /** Sites whose episode buttons don't change the link: press the saved episode once. */
+    private fun resumeIfNeeded() {
+        if (!pendingResume) return
+        if (episodes.isEmpty()) return
+        pendingResume = false
+        val want = show.episode
+        if (want < 0 || stateActive == want || stateActive < 0) return
+        openEpisode(want)
+        toast("Continuing at Episode $want")
+    }
+
+    private fun openEpisode(n: Int) {
+        val e = episodes.firstOrNull { it.first == n }
+        when {
+            e != null && e.third.isNotEmpty() -> web.loadUrl(e.third)
+            e != null -> {
+                web.evaluateJavascript(Scripts.click(n), null)
+                handler.postDelayed({ scanEpisodes() }, 1200)
+                handler.postDelayed({ scanEpisodes() }, 3000)
+            }
+            else -> Store.withEpisode(web.url ?: show.lastUrl, n)?.let { web.loadUrl(it) }
+                ?: toast("Episode $n not found on this page")
+        }
+    }
+
     private fun sameUrl(a: String, b: String) = a.trimEnd('/').substringBefore('#') == b.trimEnd('/').substringBefore('#')
 
     private fun jump(delta: Int) {
         val go = {
-            val cur = show.episode
-            val target = if (cur >= 0) episodes.firstOrNull { it.first == cur + delta }
-            else null
-            val byLink = if (cur + delta >= 0) Store.withEpisode(web.url ?: show.lastUrl, cur + delta) else null
+            val cur = if (stateActive >= 0) stateActive else show.episode
+            val want = cur + delta
             when {
-                target != null -> web.loadUrl(target.third)
-                byLink != null && cur >= 0 -> web.loadUrl(byLink) // sites like ?ep=7
-                cur + delta < 0 -> toast("This is the first episode")
-                episodes.isEmpty() -> toast("No episode list found on this page — try Full page")
+                cur < 0 && episodes.isEmpty() -> toast("No episode list found on this page")
                 cur < 0 -> toast("Pick an episode from ☰ Episodes first")
-                else -> toast(if (delta > 0) "No next episode found yet" else "This is the first episode")
+                want < 1 && episodes.none { it.first == want } -> toast("This is the first episode")
+                episodes.isNotEmpty() && episodes.none { it.first == want } &&
+                    Store.withEpisode(web.url ?: show.lastUrl, want) == null ->
+                    toast(if (delta > 0) "That was the last episode" else "This is the first episode")
+                else -> openEpisode(want)
             }
         }
-        if (episodes.isEmpty()) scanEpisodes(go) else go()
+        scanEpisodes(go)
     }
 
     private fun episodeGrid() {
@@ -427,8 +474,8 @@ class WatchActivity : Activity() {
                 setPadding(dp(10), dp(10), dp(10), dp(10))
             }
             val size = (resources.displayMetrics.widthPixels - dp(90)) / 5
-            for ((n, _, href) in episodes) {
-                val isCur = n == show.episode
+            for ((n, _, _) in episodes) {
+                val isCur = n == (if (stateActive >= 0) stateActive else show.episode)
                 val seen = n in show.watched
                 val b = Button(this).apply {
                     text = if (seen && !isCur) "✓$n" else "$n"
@@ -436,7 +483,7 @@ class WatchActivity : Activity() {
                     isAllCaps = false
                     setTextColor(if (isCur) Color.WHITE else if (seen) dim else tx)
                     background = round(if (isCur) green else btnColor, if (isCur) green else line)
-                    setOnClickListener { dlg.dismiss(); web.loadUrl(href) }
+                    setOnClickListener { dlg.dismiss(); openEpisode(n) }
                 }
                 grid.addView(b, GridLayout.LayoutParams().apply {
                     width = size; height = dp(46); setMargins(dp(3), dp(3), dp(3), dp(3))
@@ -458,7 +505,10 @@ class WatchActivity : Activity() {
     }
 
     private fun moreMenu() {
-        val items = arrayOf("Reload", "Go to the first page I added", "Copy this link", "Rename show")
+        val items = arrayOf(
+            "Reload", "Go to the first page I added", "Copy this link", "Rename show",
+            if (show.landscape) "Full screen: Landscape → switch to Vertical" else "Full screen: Vertical → switch to Landscape"
+        )
         AlertDialog.Builder(this).setItems(items) { _, w ->
             when (w) {
                 0 -> web.reload()
@@ -469,6 +519,11 @@ class WatchActivity : Activity() {
                     toast("Link copied")
                 }
                 3 -> MainActivity.renameDialog(this, show) { updateHeader() }
+                4 -> {
+                    show.landscape = !show.landscape
+                    Store.save(this)
+                    toast(if (show.landscape) "Full screen will turn sideways" else "Full screen stays upright")
+                }
             }
         }.show()
     }

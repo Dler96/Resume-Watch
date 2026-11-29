@@ -18,7 +18,8 @@ class Show(
     var posSec: Double = 0.0,
     var posUrl: String = "",
     val watched: MutableSet<Int> = mutableSetOf(),
-    var focus: Boolean = true
+    var focus: Boolean = false,
+    var landscape: Boolean = false
 ) {
     val host: String get() = Uri.parse(lastUrl).host?.removePrefix("www.") ?: ""
 }
@@ -44,7 +45,7 @@ object Store {
                         o.getString("id"), o.optString("name"), o.optString("start"),
                         o.optString("last"), o.optString("title"), o.optLong("at"),
                         o.optInt("ep", -1), o.optDouble("pos", 0.0), o.optString("posUrl"),
-                        w, o.optBoolean("focus", true)
+                        w, o.optBoolean("focus", false), o.optBoolean("land", false)
                     )
                 )
             }
@@ -61,7 +62,7 @@ object Store {
                 JSONObject().put("id", s.id).put("name", s.name).put("start", s.startUrl)
                     .put("last", s.lastUrl).put("title", s.lastTitle).put("at", s.updatedAt)
                     .put("ep", s.episode).put("pos", s.posSec).put("posUrl", s.posUrl)
-                    .put("w", JSONArray(s.watched.toList())).put("focus", s.focus)
+                    .put("w", JSONArray(s.watched.toList())).put("focus", s.focus).put("land", s.landscape)
             )
         }
         sp(ctx).edit().putString("shows", arr.toString()).apply()

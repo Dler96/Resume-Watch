@@ -48,6 +48,9 @@ object Scripts {
     player=c||best.parentElement||best;
   }
   player.setAttribute('data-rw-player','1');
+  var br=best.getBoundingClientRect(), ratio=(br.width>0&&br.height>0)?br.height/br.width:0.5625;
+  if(best.tagName==='VIDEO'&&best.videoWidth>0) ratio=best.videoHeight/best.videoWidth;
+  var ph=Math.min(window.innerHeight, Math.round(window.innerWidth*ratio));
   var p=player.parentElement;
   while(p&&p!==document.documentElement){p.setAttribute('data-rw-keep','1');p=p.parentElement;}
   var css='html,body{background:#000!important;margin:0!important;padding:0!important;overflow:hidden!important}'+
@@ -55,7 +58,7 @@ object Scripts {
     '[data-rw-keep]{display:block!important;margin:0!important;padding:0!important;max-width:none!important;'+
       'width:100%!important;height:auto!important;min-height:0!important;position:static!important;transform:none!important;'+
       'background:#000!important;border:0!important;box-shadow:none!important}'+
-    '[data-rw-player]{display:block!important;width:100vw!important;height:56.25vw!important;'+
+    '[data-rw-player]{display:block!important;width:100vw!important;height:'+ph+'px!important;'+
       'max-height:100vh!important;position:relative!important;margin:0!important;border:0!important}'+
     '[data-rw-player] video,[data-rw-player] iframe{width:100%!important;height:100%!important}';
   var st=document.createElement('style'); st.id='rw-style'; st.textContent=css;
@@ -63,6 +66,56 @@ object Scripts {
   window.scrollTo(0,0);
   return 'ok';
 })($on)
+"""
+
+    /**
+     * Reads the site's episode buttons (links OR plain buttons like "EP8") and which one is
+     * highlighted as playing. → JSON {a: activeEpisode or -1, e: [{n, h}]} (h = link, "" = click it)
+     */
+    const val STATE = """
+(function(){
+  var re=/^(?:ep|eps|episode|episod|e|tập|bölüm)\s*[.:#-]?\s*(\d{1,4})$/i, num=/^\d{1,4}$/;
+  var els=document.querySelectorAll('a,button,[role=button],li,div,span');
+  var map={},items=[];
+  for(var i=0;i<els.length;i++){
+    var e=els[i]; if(e.children.length>3) continue;
+    var t=(e.textContent||'').replace(/\s+/g,' ').trim(); if(!t||t.length>14) continue;
+    var m=t.match(re),n=null;
+    if(m) n=parseInt(m[1],10);
+    else if(num.test(t)&&e.closest('[class*=ep],[id*=ep],[class*=Ep],[class*=pisode],[id*=pisode]')) n=parseInt(t,10);
+    if(n===null||isNaN(n)||map[n]) continue;
+    var el=e.closest('a,button,[role=button],li')||e;
+    var an=el.tagName==='A'?el:(el.querySelector('a[href]')||el.closest('a[href]')); if(an) el=an;
+    if(el.tagName==='A'&&el.host&&el.host!==location.host) continue;
+    map[n]=el; items.push(n);
+  }
+  window.__rwEps=map;
+  function flagged(el){
+    for(var k=0,x=el;k<3&&x&&x!==document.body;k++,x=x.parentElement){
+      var c=(typeof x.className==='string'?x.className:'')+' '+(x.getAttribute('aria-current')||'')+' '+
+            (x.getAttribute('aria-selected')||'')+' '+(x.getAttribute('data-active')||'')+' '+(x.getAttribute('data-state')||'');
+      if(/(^|[\s_-])(active|current|selected|playing|is-active|on|checked)([\s_-]|$)|\btrue\b|\bpage\b/i.test(c)) return true;
+    }
+    return false;
+  }
+  var active=-1,i2;
+  for(i2=0;i2<items.length;i2++){ if(flagged(map[items[i2]])){active=items[i2];break;} }
+  if(active<0&&items.length>2){
+    var cnt={},key={};
+    items.forEach(function(n){var cs=getComputedStyle(map[n]);var k=cs.backgroundColor+'|'+cs.backgroundImage+'|'+cs.color+'|'+cs.borderColor;key[n]=k;cnt[k]=(cnt[k]||0)+1;});
+    var uniq=items.filter(function(n){return cnt[key[n]]===1;});
+    if(uniq.length===1) active=uniq[0];
+  }
+  items.sort(function(a,b){return a-b});
+  return JSON.stringify({a:active,e:items.map(function(n){var el=map[n];
+    return {n:n,h:(el.tagName==='A'&&el.href&&el.href.indexOf('http')===0&&!/#$/.test(el.href))?el.href:''};})});
+})()
+"""
+
+    /** Presses the site's own episode button. */
+    fun click(n: Int) = """
+(function(n){var e=window.__rwEps&&window.__rwEps[n];
+ if(!e) return 'none'; try{e.scrollIntoView({block:'center'});}catch(x){} e.click(); return 'ok';})($n)
 """
 
     /** Reads the playing position (only works when the video is on the page itself). */
