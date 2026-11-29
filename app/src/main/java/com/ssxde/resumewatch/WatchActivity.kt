@@ -395,8 +395,11 @@ class WatchActivity : Activity() {
             val cur = show.episode
             val target = if (cur >= 0) episodes.firstOrNull { it.first == cur + delta }
             else null
+            val byLink = if (cur + delta >= 0) Store.withEpisode(web.url ?: show.lastUrl, cur + delta) else null
             when {
                 target != null -> web.loadUrl(target.third)
+                byLink != null && cur >= 0 -> web.loadUrl(byLink) // sites like ?ep=7
+                cur + delta < 0 -> toast("This is the first episode")
                 episodes.isEmpty() -> toast("No episode list found on this page — try Full page")
                 cur < 0 -> toast("Pick an episode from ☰ Episodes first")
                 else -> toast(if (delta > 0) "No next episode found yet" else "This is the first episode")
@@ -408,8 +411,15 @@ class WatchActivity : Activity() {
     private fun episodeGrid() {
         scanEpisodes {
             if (episodes.isEmpty()) {
-                toast("No episode list found on this page — try Full page")
-                return@scanEpisodes
+                // Sites that switch episodes with ?ep=N: build the grid from the link itself.
+                val cur = web.url ?: show.lastUrl
+                val p = Store.episodeParam(cur)
+                if (p == null) {
+                    toast("No episode list found on this page — try Full page")
+                    return@scanEpisodes
+                }
+                val last = maxOf(p.second + 10, show.watched.maxOrNull() ?: 0, 20)
+                episodes = (1..last).mapNotNull { n -> Store.withEpisode(cur, n)?.let { Triple(n, "$n", it) } }
             }
             lateinit var dlg: AlertDialog
             val grid = GridLayout(this).apply {

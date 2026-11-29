@@ -91,7 +91,33 @@ object Store {
     private val TRAIL_NUM = Regex("[-_/](\\d{1,4})(?:[-_/.]|\\.html?)?$")
 
     /** Episode number from the page title or link, or -1. */
+    private val EP_PARAMS = listOf("ep", "episode", "eps", "e", "epi", "chapter")
+
+    /** Episode number in the link's ?ep=7 style parameter, or -1. */
+    fun episodeParam(url: String): Pair<String, Int>? {
+        val u = Uri.parse(url)
+        for (k in EP_PARAMS) {
+            val v = try { u.getQueryParameter(k) } catch (_: Exception) { null }
+            val n = v?.toIntOrNull()
+            if (n != null && n in 0..9999) return k to n
+        }
+        return null
+    }
+
+    /** Same link with the episode parameter changed (?ep=7 → ?ep=8). */
+    fun withEpisode(url: String, n: Int): String? {
+        val (key, _) = episodeParam(url) ?: return null
+        val u = Uri.parse(url)
+        val b = u.buildUpon().clearQuery()
+        for (name in u.queryParameterNames) {
+            if (name == key) b.appendQueryParameter(name, n.toString())
+            else for (v in u.getQueryParameters(name)) b.appendQueryParameter(name, v)
+        }
+        return b.build().toString()
+    }
+
     fun episodeOf(url: String, title: String): Int {
+        episodeParam(url)?.let { return it.second }
         EP.find(title)?.let { return it.groupValues[1].toInt() }
         val path = Uri.parse(url).path ?: url
         EP.find(path)?.let { return it.groupValues[1].toInt() }
