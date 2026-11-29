@@ -237,6 +237,7 @@ class WatchActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                view.evaluateJavascript(Scripts.CLEAN, null)
                 remember(url, view.title)
                 scanEpisodes { resumeIfNeeded() }
                 handler.postDelayed({ scanEpisodes { resumeIfNeeded() } }, 2500) // late-loading lists
@@ -256,6 +257,7 @@ class WatchActivity : Activity() {
             }
 
             override fun onProgressChanged(view: WebView, p: Int) {
+                if (p in 30..99) view.evaluateJavascript(Scripts.CLEAN, null) // start early; runs once per page
                 progress.progress = p
                 progress.visibility = if (p >= 100) View.INVISIBLE else View.VISIBLE
             }

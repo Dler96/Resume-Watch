@@ -118,6 +118,92 @@ object Scripts {
  if(!e) return 'none'; try{e.scrollIntoView({block:'center'});}catch(x){} e.click(); return 'ok';})($n)
 """
 
+    /** Removes invisible click-traps and full-screen ad frames ("Close / OK / Download"). */
+    const val CLEAN = """
+(function () {
+  if (window.__skCleaner) return;
+  window.__skCleaner = true;
+
+  const KNOWN_IDS = ['safePopupArea', 'popupOverlay', 'clickOverlay'];
+
+  function z(e, cs) { const v = parseInt(cs.zIndex, 10); return isNaN(v) ? 0 : v; }
+
+  function isTransparent(cs) {
+    const bg = cs.backgroundColor;
+    return (bg === 'transparent' || /rgba\(.*,\s*0(\.0+)?\)$/.test(bg) || /rgba\(\s*0,\s*0,\s*0,\s*0\.[0-3]/.test(bg)) &&
+      (cs.backgroundImage === 'none' || cs.backgroundImage === '');
+  }
+
+  function hasContent(e) {
+    return !!((e.innerText || '').trim() || e.querySelector('img,video,canvas,svg,input,button,select,textarea'));
+  }
+
+  function foreignFrame(f) {
+    const src = f.getAttribute('src') || '';
+    if (!src || src === 'about:blank') return true;
+    try { return new URL(src, location.href).host !== location.host; } catch (e) { return true; }
+  }
+
+  function sweep() {
+    let removed = 0;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    for (const id of KNOWN_IDS) {
+      const k = document.getElementById(id);
+      if (k) { k.remove(); removed++; }
+    }
+    const els = document.querySelectorAll('body div, body a, body span, body ins, body iframe, html > iframe, html > div');
+    for (const e of els) {
+      if (!e.isConnected) continue;
+      const cs = getComputedStyle(e);
+      if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+      if (cs.pointerEvents === 'none' && e.tagName !== 'IFRAME') continue;
+      const r = e.getBoundingClientRect();
+      if (r.width < vw * 0.8 || r.height < vh * 0.8) continue; // only things covering the screen
+      const zi = z(e, cs);
+      if (e.tagName === 'IFRAME') {
+        // full-screen ad frame on top of everything
+        if (zi >= 100000 && foreignFrame(e)) { e.remove(); removed++; }
+        continue;
+      }
+      const opacity = parseFloat(cs.opacity);
+      if (zi >= 1000 && (opacity < 0.1 || (isTransparent(cs) && !hasContent(e)))) {
+        e.remove();
+        removed++;
+      }
+    }
+    // the page often locks scrolling while a trap is up
+    if (removed) {
+      document.documentElement.style.removeProperty('overflow');
+      if (document.body) document.body.style.removeProperty('overflow');
+    }
+    return removed;
+  }
+
+  let total = 0;
+  function run() {
+    const n = sweep();
+    if (n) {
+      total += n;
+    }
+  }
+
+  function start() {
+    run();
+    let ticks = 0;
+    const t = setInterval(() => { run(); if (++ticks > 40) clearInterval(t); }, 500); // first 20 s
+    let pending = null;
+    new MutationObserver(() => {
+      if (pending) return;
+      pending = setTimeout(() => { pending = null; run(); }, 150);
+    }).observe(document.documentElement, { childList: true, subtree: true });
+    // last line of defence: just before a click lands, clear any new trap
+    document.addEventListener('pointerdown', run, true);
+  }
+
+  start();
+})();
+"""
+
     /** Reads the playing position (only works when the video is on the page itself). */
     const val GET_POS = "(function(){var v=document.querySelector('video');return v&&v.currentTime>0?v.currentTime:-1})()"
 

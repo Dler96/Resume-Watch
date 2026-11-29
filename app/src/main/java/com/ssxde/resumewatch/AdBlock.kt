@@ -11,7 +11,8 @@ object AdBlock {
     private val SOURCES = listOf(
         "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/gambling/hosts",
         "https://urlhaus.abuse.ch/downloads/hostfile/",
-        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/pro.txt"
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/pro.txt",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/popupads.txt"
     )
 
     /** Pop-up / pop-under networks common on free streaming sites. */
@@ -22,7 +23,8 @@ object AdBlock {
         "hilltopads.net", "clickadu.com", "galaksion.com", "a-ads.com", "mgid.com", "onclickads.net",
         "onclkds.com", "admaven.com", "ad-maven.com", "monetag.com", "highperformanceformat.com",
         "profitablegatecpm.com", "taboola.com", "outbrain.com", "revcontent.com", "zeydoo.com",
-        "acint.net", "pushails.com", "realsrv.com", "magsrv.com", "tsyndicate.com"
+        "acint.net", "pushails.com", "realsrv.com", "magsrv.com", "tsyndicate.com",
+        "484r.com", "dd133.com", "hai8g.com", "bblaa.com", "richpush.co", "evadav.com", "rollerads.com"
     )
     private val KEYWORDS = listOf(
         "casino", "mega888", "918kiss", "pussy888", "scr888", "judi", "togel", "sbobet",
